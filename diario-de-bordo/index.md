@@ -11,6 +11,48 @@ momento — o que foi decidido, o que quebrou e como foi corrigido. Ver também
 os [Comandos Essenciais](/comandos-essenciais-simulacao) para rodar o que
 está descrito aqui.
 
+## 2026-11-30 — Parada de emergência que não se esquece
+
+**Em uma frase:** a parada de emergência (`/estop`) agora fica guardada num
+programa só, e quem reinicia ou chega atrasado recebe o estado na hora.
+
+### O problema
+
+Antes, o `/estop` era só uma mensagem que passava. O `twist_mux` (quem decide
+qual comando de velocidade chega às rodas) e o braço guardavam a última que
+viram. Se um deles reiniciasse com a parada ativa, voltava achando que estava
+tudo liberado.
+
+### O que mudou
+
+Um programa novo, o `estop_latch` (pacote `ros2/rover_safety`), é o único
+dono do estado da parada:
+
+- Qualquer um continua mandando `/estop` (`true` para, `false` libera).
+- O `estop_latch` guarda o último valor e o repete no tópico `/estop_latched`
+  5 vezes por segundo. A mensagem fica "pendurada" no tópico, então quem
+  conecta depois recebe o estado na hora.
+- O `twist_mux` e o braço agora escutam `/estop_latched`.
+- **Se o `estop_latch` parar de falar por 1 s, o rover para.** O silêncio
+  conta como parada. O `twist_mux` já fazia isso, só faltava usar.
+- **No rover real, ele liga travado.** É preciso mandar `/estop false` para
+  andar. Na simulação ele liga liberado, para não atrapalhar os testes.
+
+### Como foi testado
+
+Com o script `tools/estop_check.py` (sem Gazebo), todos os casos passaram:
+liga travado, libera e anda, trava e para, `twist_mux` reiniciado com a parada
+ativa continua parado, e matar o `estop_latch` para o rover em menos de 1,5 s.
+Na simulação completa, com o rover a 0,2 m/s, `/estop true` parou e `false`
+voltou a andar.
+
+### O que ainda falta
+
+- O braço ainda não para sozinho se o `estop_latch` morrer: ele só congela
+  quando recebe `true`.
+- Próximos passos de segurança: o `/ai/heartbeat` (cancelar o que a IA mandou
+  se ela cair) e os modos de operação.
+
 ## 2026-11-23 — Braço robótico: primeira ligação com o ROS
 
 **Em uma frase:** o braço agora pode ser comandado por um tópico do ROS, e o
