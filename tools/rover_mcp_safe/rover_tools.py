@@ -16,6 +16,7 @@ navigate_to() never blocks a concurrent stop_navigation().
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import math
 import os
@@ -35,6 +36,8 @@ CANCEL_SERVICES = (
     "/navigate_through_poses/_action/cancel_goal",
 )
 EXPLORE_TOPIC = "/explore/resume"
+# rover_safety/ai_watchdog cancels every Nav2 goal when this goes silent
+HEARTBEAT_TOPIC = "/ai/heartbeat"
 
 # action_msgs/msg/GoalStatus
 STATUS_TEXT = {
@@ -305,6 +308,42 @@ def _cancel_all_sync(b: _Bridge) -> list[str]:
             n = len((r.get("values") or {}).get("goals_canceling", []) or [])
             out.append(f"{srv}: {n} goal(s) canceling")
     return out
+
+
+@contextlib.contextmanager
+def heartbeat(period: float = 1.0):
+    """Publish HEARTBEAT_TOPIC while the block runs (the AI is connected).
+
+    Its own connection, retried while rosbridge is down. When this process dies,
+    the block exits or the link drops, the rover's ai_watchdog stops the AI's goals.
+    """
+    stop = threading.Event()
+
+    def run():
+        while not stop.is_set():
+            try:
+                with _Bridge() as b:
+                    b.send(
+                        {
+                            "op": "advertise",
+                            "topic": HEARTBEAT_TOPIC,
+                            "type": "std_msgs/msg/Empty",
+                        }
+                    )
+                    while True:
+                        b.send({"op": "publish", "topic": HEARTBEAT_TOPIC, "msg": {}})
+                        if stop.wait(period):
+                            break
+            except (OSError, websocket.WebSocketException):
+                stop.wait(period)
+
+    t = threading.Thread(target=run, name="ai-heartbeat", daemon=True)
+    t.start()
+    try:
+        yield
+    finally:
+        stop.set()
+        t.join(timeout=2.0)
 
 
 # --------------------------------------------------------------------------- #

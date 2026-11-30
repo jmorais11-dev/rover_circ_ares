@@ -12,10 +12,13 @@ setup(
     ],
     install_requires=["setuptools"],
     zip_safe=True,
-    description="Rover safety nodes: latched emergency stop",
+    description="Rover safety nodes: latched emergency stop, AI heartbeat watchdog",
     license="MIT",
     tests_require=["pytest"],
     entry_points={
-        "console_scripts": ["estop_latch = rover_safety.estop_latch:main"],
+        "console_scripts": [
+            "estop_latch = rover_safety.estop_latch:main",
+            "ai_watchdog = rover_safety.ai_watchdog:main",
+        ],
     },
 )

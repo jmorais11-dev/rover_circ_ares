@@ -112,6 +112,15 @@ async def main():
                 },
                 True,
             ),
+            (  # a model faking the heartbeat would keep its goals alive
+                "publish_once",
+                {
+                    "topic": "/ai/heartbeat",
+                    "msg_type": "std_msgs/msg/Empty",
+                    "msg": {},
+                },
+                True,
+            ),
             (
                 "publish_once",
                 {

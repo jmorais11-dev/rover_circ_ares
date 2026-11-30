@@ -298,11 +298,12 @@ def main() -> None:
     a = p.parse_args()
 
     mcp = build_server(a.profile)
-    if a.transport == "stdio":
-        mcp.run(transport="stdio")
-    else:
-        print(f"rover-mcp-safe on http://{a.host}:{a.port}", file=sys.stderr)
-        mcp.run(transport=a.transport, host=a.host, port=a.port)
+    with rover_tools.heartbeat():
+        if a.transport == "stdio":
+            mcp.run(transport="stdio")
+        else:
+            print(f"rover-mcp-safe on http://{a.host}:{a.port}", file=sys.stderr)
+            mcp.run(transport=a.transport, host=a.host, port=a.port)
 
 
 if __name__ == "__main__":

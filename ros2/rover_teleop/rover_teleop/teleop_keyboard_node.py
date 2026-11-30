@@ -22,10 +22,13 @@
 
 
 import sys
+import threading
 import geometry_msgs.msg
 import rclpy
 import termios
 import tty
+
+from rover_teleop.estop_toggle import EstopToggle
 
 msg = """
 This node takes keypresses from the keyboard and publishes them
@@ -36,6 +39,7 @@ Moving around:
    a    s    d
         x     
 ---------------------------
+ctrl+k: toggle emergency stop
 """
 
 
@@ -86,6 +90,9 @@ def main():
     node = rclpy.create_node("teleop_keyboard_node")
     # input of twist_mux, which owns /cmd_vel
     pub = node.create_publisher(geometry_msgs.msg.Twist, "cmd_vel_key", 10)
+    estop = EstopToggle(node)
+    # the key loop blocks; spin here so EstopToggle keeps the latched state
+    threading.Thread(target=rclpy.spin, args=(node,), daemon=True).start()
 
     x = 0.0
     th = 0.0
@@ -114,6 +121,10 @@ def main():
                 status = (status + 1) % 15
 
                 print(vels(x, th))
+
+            elif key == "\x0b":  # ctrl+k
+                engaged = estop.toggle()
+                print("estop ENGAGED" if engaged else "estop released")
 
             elif key == "\x03":
                 break

@@ -24,6 +24,7 @@ setup(
     entry_points={
         "console_scripts": [
             "teleop_keyboard_node = rover_teleop.teleop_keyboard_node:main",
+            "joy_estop_node = rover_teleop.joy_estop_node:main",
         ],
     },
 )

@@ -161,9 +161,12 @@ ros2 service call /controller_manager/list_controllers controller_manager_msgs/s
 ### 5. Drive it
 
 ```bash
-ros2 run rover_teleop teleop_keyboard_node            # keyboard
-ros2 launch rover_teleop joy_teleop.launch.py         # PS3 joystick
+ros2 run rover_teleop teleop_keyboard_node            # keyboard; ctrl+k toggles the estop
+ros2 launch rover_teleop joy_teleop.launch.py         # PS3 joystick; R3 toggles the estop
 ```
+
+The real rover boots with the emergency stop engaged: press ctrl+k or R3 (or
+`ros2 topic pub --once /estop std_msgs/msg/Bool "data: false"`) before driving.
 
 ### 6. Rebuild after changing code
 
