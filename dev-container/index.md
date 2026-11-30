@@ -101,6 +101,12 @@ Para controlar o robô com um joystick PS3 / controle USB:
 ros2 launch rover_teleop joy_teleop.launch.py
 ```
 
+**Parada de emergência:** `ctrl+k` no teclado ou **R3** (clique do analógico
+direito) no joystick alterna entre travar e liberar o rover. O rover real liga
+travado: aperte uma vez para liberar antes de dirigir. Se o R3 do seu controle
+tiver outro número, ajuste `estop_button` em `rover_teleop/config/ps3.yaml`
+(veja com `ros2 topic echo /joy`).
+
 ---
 
 ## ❓ Resolução de Problemas Comuns (Troubleshooting)
