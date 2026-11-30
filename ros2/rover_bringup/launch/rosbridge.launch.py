@@ -47,7 +47,7 @@ def generate_launch_description():
         ),
         DeclareLaunchArgument(
             "topics_pub_glob",
-            default_value="['/explore/resume']",
+            default_value="['/explore/resume', '/ai/heartbeat']",
             description="Topics rosbridge clients may publish on "
             "(rosbridge glob list syntax; '' = no restriction)",
         ),
@@ -88,9 +88,13 @@ def generate_launch_description():
         parameters=[{"use_sim_time": ParameterValue(use_sim_time, value_type=bool)}],
     )
 
+    # wherever the AI can reach the rover: stop its goals when its heartbeat stops
+    ai_watchdog_cmd = Node(package="rover_safety", executable="ai_watchdog")
+
     ld = LaunchDescription()
     for a in args:
         ld.add_action(a)
     ld.add_action(rosbridge_cmd)
     ld.add_action(rosapi_cmd)
+    ld.add_action(ai_watchdog_cmd)
     return ld

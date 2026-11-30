@@ -69,5 +69,11 @@ def generate_launch_description():
                 parameters=[config_filepath],
                 remappings=[("cmd_vel", "cmd_vel_joy")],  # input of twist_mux
             ),
+            launch_ros.actions.Node(
+                package="rover_teleop",
+                executable="joy_estop_node",
+                name="joy_estop_node",
+                parameters=[config_filepath],
+            ),
         ]
     )

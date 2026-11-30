@@ -19,9 +19,7 @@ def late_subscriber_sees(latch):
     """Join after the latch published, like a restarted arm_driver."""
     node = rclpy.create_node("late_sub")
     got = []
-    node.create_subscription(
-        Bool, "estop_latched", lambda m: got.append(m.data), LATCHED
-    )
+    node.create_subscription(Bool, "estop_latched", lambda m: got.append(m.data), LATCHED)
     ex = SingleThreadedExecutor()
     ex.add_node(node)
     for _ in range(50):  # PERIOD republish is not spun: only latching can deliver

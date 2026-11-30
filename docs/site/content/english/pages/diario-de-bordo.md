@@ -12,6 +12,47 @@ momento — o que foi decidido, o que quebrou e como foi corrigido. Ver também
 os [Comandos Essenciais](/comandos-essenciais-simulacao) para rodar o que
 está descrito aqui.
 
+## 2026-11-30 — Se a IA some, o rover para; parada no R3 e no Ctrl+K
+
+**Em uma frase:** se a IA cair no meio de uma missão, o rover cancela o que ela
+mandou em cerca de 3 s; e a parada de emergência agora tem botão no joystick e
+no teclado.
+
+### Sinal de vida da IA (`/ai/heartbeat`)
+
+Antes, se o programa da IA morresse ou o Wi-Fi caísse no meio de um
+`navigate_to`, o Nav2 seguia até o destino sem ninguém olhando.
+
+- O programa que liga a IA ao rover (`rover_mcp_safe`, e o `agent.py` do chat
+  web) manda um "estou vivo" por segundo para o rover. O `agent.py` só manda
+  enquanto está conectado ao servidor do chat.
+- No rover, um programa novo, o `ai_watchdog` (pacote `rover_safety`), escuta.
+  Depois de ter ouvido a IA, se ficar 3 s sem sinal, ele pausa a exploração
+  automática e cancela todos os goals do Nav2, igual ao botão
+  `stop_navigation`.
+- A IA não consegue fingir esse sinal: o `rover_mcp_safe` recusa publicar em
+  `/ai/heartbeat`.
+
+**Teste na simulação:** com um goal de 5 m em andamento, o programa do sinal
+foi morto à força (`kill -9`). O Nav2 cancelou o goal 2,7 s depois.
+
+### Botão de parada no joystick e no teclado
+
+Antes era preciso digitar `ros2 topic pub` para travar ou liberar.
+
+- **Joystick:** o **R3** (clique do analógico direito) alterna entre travar e
+  liberar.
+- **Teclado:** no `teleop_keyboard_node`, o **Ctrl+K** faz o mesmo.
+- Os dois olham o estado real em `/estop_latched`. Se não souberem o estado
+  (o `estop_latch` não respondeu), apertar sempre **trava**, nunca libera.
+- O número do botão R3 muda conforme o controle. Está em
+  `rover_teleop/config/ps3.yaml` (`estop_button: 2`); confira com
+  `ros2 topic echo /joy` no controle de verdade.
+
+**Teste:** sem joystick físico, um teste aperta o R3 de mentira contra o
+`estop_latch` de verdade: aperta libera, segurar não repete, apertar de novo
+trava.
+
 ## 2026-11-30 — Parada de emergência que não se esquece
 
 **Em uma frase:** a parada de emergência (`/estop`) agora fica guardada num

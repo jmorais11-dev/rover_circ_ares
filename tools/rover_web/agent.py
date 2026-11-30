@@ -93,13 +93,15 @@ async def session(server: str, token: str, profile: str):
                 flush=True,
             )
             tasks = set()
-            async for raw in ws:
-                msg = json.loads(raw)
-                if msg.get("type") == "call":
-                    # concurrent: stop_navigation must run while navigate_to waits
-                    t = asyncio.create_task(handle(ws, client, allowed, msg))
-                    tasks.add(t)
-                    t.add_done_callback(tasks.discard)
+            # only while the chat server is connected: losing it stops the AI's goals
+            with safe.rover_tools.heartbeat():
+                async for raw in ws:
+                    msg = json.loads(raw)
+                    if msg.get("type") == "call":
+                        # concurrent: stop_navigation must run while navigate_to waits
+                        t = asyncio.create_task(handle(ws, client, allowed, msg))
+                        tasks.add(t)
+                        t.add_done_callback(tasks.discard)
 
 
 async def main():

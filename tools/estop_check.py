@@ -26,9 +26,7 @@ MUX = [
     "-r",
     "cmd_vel_out:=cmd_vel",
 ]
-LATCH = [
-    os.path.join(get_package_prefix("rover_safety"), "lib/rover_safety/estop_latch")
-]
+LATCH = [os.path.join(get_package_prefix("rover_safety"), "lib/rover_safety/estop_latch")]
 
 rclpy.init()
 node = rclpy.create_node("estop_check")
