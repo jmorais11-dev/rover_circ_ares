@@ -3,7 +3,7 @@
 Topic arm/command (std_msgs/Float64MultiArray): 6 servo angles in degrees, in firmware order:
 base, shoulder, elbow, gripper roll (145 = centred), wrist, gripper (0 closed, 180 open).
 The firmware jumps straight to whatever it receives, so this node ramps towards the
-target at max_speed deg/s. /estop true freezes the arm where it is; on exit it parks at HOME.
+target at max_speed deg/s. /estop_latched true (rover_safety) freezes the arm where it is; on exit it parks at HOME.
 """
 
 import json
@@ -13,6 +13,7 @@ import time
 import rclpy
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
+from rclpy.qos import DurabilityPolicy, QoSProfile
 import serial
 from std_msgs.msg import Bool, Float64MultiArray
 
@@ -68,7 +69,9 @@ class ArmDriver(Node):
         self.target = list(HOME)
         self.last_line = command_line(HOME)
         self.estop = False
-        self.create_subscription(Bool, "estop", self.on_estop, 10)
+        # transient_local: a restarted driver gets the current estop state at once
+        latched = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
+        self.create_subscription(Bool, "estop_latched", self.on_estop, latched)
         self.create_subscription(Float64MultiArray, "arm/command", self.on_command, 10)
         self.create_timer(1.0 / RATE, self.tick)
         self.get_logger().info(

@@ -10,6 +10,7 @@ the host (or on Render), talking to the simulation through rosbridge
 | [`rover_mcp_safe/`](rover_mcp_safe/) | Restricted MCP proxy between an LLM and the rover. Wraps [ros-mcp](https://pypi.org/project/ros-mcp/) and adds high-level tools (`navigate_to`, `stop_navigation`, `set_exploration`, `get_robot_pose`, `run_mission`). Velocity commands (`/cmd_vel`) are refused in the proxy **and** in rosbridge. |
 | [`rover_web/`](rover_web/) | Web chat: `server.py` (page + LLM, deployed on Render via [`render.yaml`](../render.yaml)) and `agent.py` (runs on the PC next to the simulation and dials out to the server, so no port is exposed). |
 | [`rtf_meter.py`](rtf_meter.py) | Measures the Gazebo real-time factor (RTF) from `/clock`. Runs inside the container. |
+| [`estop_check.py`](estop_check.py) | Hardware-free check of the latched estop (`rover_safety/estop_latch` → `twist_mux`): boot engaged, release, restart of `twist_mux`, death of the latch. Runs inside the container, not next to the sim: `ROS_DOMAIN_ID=77 python3 -u tools/estop_check.py`. |
 
 Full documentation (Portuguese): [ROS-MCP](https://jmorais11-dev.github.io/rover_circ_ares/ros-mcp/),
 [Chat Web](https://jmorais11-dev.github.io/rover_circ_ares/chat-web/),
