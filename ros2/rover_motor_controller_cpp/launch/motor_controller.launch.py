@@ -85,6 +85,14 @@ def generate_launch_description():
     # NODES
     #
 
+    # sole owner of the estop state; twist_mux locks on its estop_latched topic
+    estop_latch_cmd = Node(
+        package="rover_safety",
+        executable="estop_latch",
+        output="log",
+        parameters=[{"use_sim_time": False}],
+    )
+
     # only twist_mux publishes /cmd_vel; see config/twist_mux.yaml
     twist_mux_cmd = Node(
         package="twist_mux",
@@ -137,6 +145,7 @@ def generate_launch_description():
 
     ld.add_action(vel_parser_node_cmd)
     ld.add_action(twist_mux_cmd)
+    ld.add_action(estop_latch_cmd)
     ld.add_action(controller_node_cmd)
 
     return ld

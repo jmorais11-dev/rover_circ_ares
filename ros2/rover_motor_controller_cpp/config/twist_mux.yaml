@@ -17,9 +17,9 @@ twist_mux:
         timeout: 0.5
         priority: 100
     locks:
-      # std_msgs/Bool: true stops every input, false releases. Latched until
-      # someone publishes false (timeout 0 = no heartbeat required).
+      # std_msgs/Bool from rover_safety/estop_latch (republished every 0.2 s):
+      # true stops every input. Silence for `timeout` s also locks (fail-safe).
       estop:
-        topic: estop
-        timeout: 0.0
+        topic: estop_latched
+        timeout: 1.0
         priority: 255
