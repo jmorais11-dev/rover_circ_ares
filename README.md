@@ -73,6 +73,134 @@ flowchart LR
 - **AI layer:** an LLM can only send navigation goals and read state through
   a restricted MCP proxy. It never publishes velocities.
 
+### Detailed component diagram
+
+Every node below is a real launch file, node or script in this repository.
+The evaluation of the architecture (strengths, risks, next steps) is in
+[docs/architecture.md](docs/architecture.md).
+
+```mermaid
+flowchart LR
+  %% ---------- Outside ROS ----------
+  subgraph WEB["Cloud (render.yaml)"]
+    browser["Browser<br/>tools/rover_web/index.html"]
+    server["server.py<br/>(Starlette, /chat, /agent)"]
+    llm[("LLM API<br/>OpenAI-compatible (Groq)")]
+  end
+
+  subgraph PC["Rover PC / simulation"]
+    agent["agent.py<br/>(outbound WebSocket)"]
+    mcp["rover_mcp_safe<br/>(FastMCP + policies)<br/>rover_tools.py"]
+    desktop["Local MCP client<br/>(ollmcp, Claude, ...)"]
+  end
+
+  browser -- ws /chat --> server
+  server -- HTTPS --> llm
+  agent -- ws /agent --> server
+  agent --> mcp
+  desktop --> mcp
+
+  %% ---------- Bridge ----------
+  subgraph BRIDGE["rover_bringup/rosbridge.launch.py"]
+    rosbridge["rosbridge_websocket :9090<br/>pub: /explore/resume, /ai/heartbeat<br/>actions: navigate_to_pose(s)"]
+    rosapi["rosapi"]
+    aiwd["rover_safety/ai_watchdog"]
+  end
+
+  mcp -- WebSocket --> rosbridge
+  mcp -.-> rosapi
+  rosbridge -- /ai/heartbeat --> aiwd
+
+  %% ---------- Autonomy (simulation) ----------
+  subgraph AUTO["Autonomy (simulation only: rover_gazebo/launch/gazebo.launch.py)"]
+    explore["explore_lite<br/>(rover_slam/explore.launch.py)"]
+    nav2["Nav2: planner + controller + BT<br/>rover_navigation"]
+    smoother["velocity_smoother"]
+    collision["collision_monitor"]
+    slam["slam_toolbox or AMCL<br/>rover_slam"]
+    ekf["robot_localization EKF<br/>rover_localization"]
+    rgbd["rtabmap rgbd_odometry<br/>rover_localization"]
+  end
+
+  rosbridge -- goals --> nav2
+  rosbridge -- /explore/resume --> explore
+  aiwd -- cancel_goal --> nav2
+  aiwd -- /explore/resume=false --> explore
+  explore -- navigate_to_pose --> nav2
+  rgbd -- odom_rgbd --> ekf
+  ekf -- odom→base_link --> slam
+  slam -- /map, map→odom --> nav2
+  nav2 -- cmd_vel_nav --> smoother
+  smoother -- cmd_vel_smoothed --> collision
+
+  %% ---------- Teleop ----------
+  subgraph TELEOP["rover_teleop"]
+    joy["joy_linux + teleop_twist_joy"]
+    joyestop["joy_estop_node (R3)"]
+    key["teleop_keyboard_node (ctrl+k)"]
+  end
+
+  %% ---------- Shared command chain ----------
+  subgraph CMD["Command chain (sim: include/cmd_vel.launch.py · real: motor_controller.launch.py)"]
+    latch["rover_safety/estop_latch"]
+    mux["twist_mux<br/>config/twist_mux.yaml"]
+    vel["vel_parser_node<br/>rover_motor_controller_cpp"]
+  end
+
+  collision -- "cmd_vel_nav_safe (prio 10)" --> mux
+  key -- "cmd_vel_key (prio 90)" --> mux
+  joy -- "cmd_vel_joy (prio 100)" --> mux
+  joyestop -- /estop --> latch
+  key -- /estop --> latch
+  latch -- "/estop_latched (lock 255)" --> mux
+  mux -- /cmd_vel --> vel
+
+  %% ---------- Outputs ----------
+  subgraph SIM["Simulation (rover_gazebo)"]
+    parser["motors_command_parser_node"]
+    gz["Gazebo Harmonic + ros2_control<br/>worlds/, rover_description"]
+    gzbridge["ros_gz_bridge<br/>/scan /imu /camera/* /clock"]
+  end
+
+  subgraph REAL["Real rover (rover_bringup/rover.launch.py)"]
+    ctrl["controller_node<br/>(watchdog 0.5 s)"]
+    servos[["Servos LX-16A<br/>/dev/ttyUSB0"]]
+    hokuyo[["Hokuyo urg_node<br/>/dev/ttyACM0"]]
+  end
+
+  vel -- "/motors_command<br/>(rover_msgs/MotorsCommand)" --> parser
+  vel -- /motors_command --> ctrl
+  parser --> gz
+  ctrl -- serial --> servos
+  gz --> gzbridge
+  gzbridge -- /camera, /imu --> rgbd
+  gzbridge -- /imu --> ekf
+  gzbridge -- /scan --> slam
+  gzbridge -- /scan --> collision
+
+  %% ---------- Standalone ----------
+  subgraph ARM["rover_arm (no ROS)"]
+    n100["N100: main.py / cam.py<br/>kinematics.cpp (ctypes)"]
+    arduino[["Arduino: src/main.cpp"]]
+  end
+  n100 -- serial JSON --> arduino
+
+  classDef safety fill:#fde2e2,stroke:#c0392b,color:#000
+  classDef hw fill:#e8e8e8,stroke:#555,color:#000
+  classDef ext fill:#e3f0ff,stroke:#2c6fbb,color:#000
+  class latch,mux,aiwd,joyestop,collision,ctrl safety
+  class servos,hokuyo,arduino hw
+  class llm,browser ext
+```
+
+**Legend:** red = safety components (estop, velocity arbiter, watchdogs,
+collision monitor); grey `[[ ]]` = physical hardware; blue = outside this
+repository (browser, LLM provider); dashed arrow = read-only/discovery.
+`prio` is the `twist_mux` priority (higher wins); the `estop` lock (255)
+blocks every input, and 1 s of silence from `estop_latch` also locks it
+(fail-safe). The same `vel_parser_node` feeds both the simulation and the
+real servos.
+
 ### Simulation worlds
 
 | Moon (main test world) | Mars | Forest |
