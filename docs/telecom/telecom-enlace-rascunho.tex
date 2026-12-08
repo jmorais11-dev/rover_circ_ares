@@ -1,0 +1,370 @@
+\documentclass[11pt,a4paper]{article}
+
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[brazil]{babel}
+\usepackage{lmodern}
+\usepackage[a4paper,margin=2cm]{geometry}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{xltabular}
+\usepackage{array}
+\usepackage{xcolor}
+\usepackage{amssymb}
+\usepackage{enumitem}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning}
+\usepackage[hidelinks]{hyperref}
+
+\definecolor{accent}{HTML}{2C6FBB}
+\definecolor{edge}{HTML}{8A8A8A}
+\definecolor{quiet}{HTML}{555555}
+
+\newcolumntype{Y}{>{\raggedright\arraybackslash}X}
+\newcommand{\todo}{\item[$\square$]}
+\renewcommand{\arraystretch}{1.25}
+\setlength{\parskip}{0.5em}
+\setlength{\parindent}{0pt}
+\setlength{\emergencystretch}{3em}
+
+\title{Telecom CIRC --- Arquitetura de enlace e levantamento de bandas\\[0.3em]
+  \large Rascunho}
+\author{João Morais}
+\date{8 de dezembro de 2026}
+
+\begin{document}
+\maketitle
+
+Proposta: um enlace principal Wi-Fi ponto a ponto em 5\,GHz (canais 36--64 ou
+100--136, fora dos proibidos 140--165), um rádio de telemetria e parada em
+900\,MHz separado dele, e IPs fixos numa única sub-rede. Este rascunho cobre as
+duas tarefas do João para 17/12: a arquitetura de enlace estação base
+$\leftrightarrow$ rover e o levantamento de bandas, frequências e protocolos
+candidatos.
+
+Modelos de rádio e números de banda são estimativas iniciais, a confirmar em
+datasheet e na certificação ISED antes de qualquer compra.
+
+% ---------------------------------------------------------------------------
+\section{Requisitos e ponto de partida}
+
+As regras do CIRC 2027 (resumidas em
+\texttt{docs/\allowbreak site/\allowbreak content/\allowbreak english/\allowbreak pages/\allowbreak requisitos-circ.md}, seção 3) fixam o
+que o enlace precisa cumprir:
+
+\begingroup
+\begin{xltabular}{\textwidth}{@{}lY@{}}
+\toprule
+\textbf{Requisito} & \textbf{Valor} \\
+\midrule
+\endfirsthead
+\toprule
+\textbf{Requisito} & \textbf{Valor} \\
+\midrule
+\endhead
+Tipo de link & Sempre sem fio; sem celular nem satélite; dentro das regras da ISED (Canadá) \\
+Canais proibidos & 5\,GHz: 140, 144, 149, 153, 157, 161 e 165 \\
+Antena & Mastro de até 4\,m; se orientável, gira só por motor ou controle remoto \\
+Conexão com a rede da prova & Ethernet 100BASE-TX, MTU 1500, sem DHCP, 50--100\,Mbit/s \\
+Capacidade mínima & Dirigir, manipular e receber telemetria, mesmo sem vídeo \\
+Parada remota (recomendado) & Rádio independente do link principal \\
+\bottomrule
+\end{xltabular}
+\endgroup
+
+O que o software do rover já tem e o enlace precisa respeitar:
+
+\begin{itemize}[itemsep=2pt]
+  \item Comandos de velocidade passam todos pelo \texttt{twist\_mux}, com estop
+        travado (\texttt{rover\_safety/\allowbreak estop\_latch}).
+  \item O driver dos motores zera as rodas se ficar 0,5\,s sem comando
+        (\texttt{controller\_node}).
+  \item A IA fala com o rover por rosbridge na porta 9090 e envia um heartbeat;
+        se ele parar por 3\,s, o \texttt{ai\_watchdog} cancela as metas de navegação.
+  \item No rover real, hoje o joystick fica plugado no próprio rover
+        (\texttt{rover\_bringup/\allowbreak launch/\allowbreak rover.launch.py}). Na prova ele fica na
+        estação, então o comando de teleoperação vai passar pelo enlace.
+  \item O u-blox está configurado como estação base RTK (\texttt{ublox.yaml},
+        \texttt{tmode3: 1}). Se houver RTK, as correções (RTCM) também passam
+        pelo enlace.
+\end{itemize}
+
+% ---------------------------------------------------------------------------
+\section{Arquitetura do enlace}
+
+Três caminhos sem fio ligam a estação ao rover, cada um com um rádio próprio,
+para que a perda de um não deixe o rover sem comando nem sem parada.
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}[
+  x=1cm, y=1cm,
+  box/.style={draw=edge, rounded corners=3pt, minimum width=5.2cm,
+              minimum height=1.25cm, align=center, font=\small, line width=0.6pt},
+  main/.style={box, draw=accent, fill=accent!12, line width=1.2pt},
+  wire/.style={draw=edge, line width=0.6pt},
+  arr/.style={-{Latex[length=2.2mm]}, draw=edge, line width=0.6pt},
+  lbl/.style={font=\footnotesize\bfseries},
+  sub/.style={font=\footnotesize, text=quiet},
+]
+  % containers
+  \draw[edge, dashed, rounded corners=3pt] (-3.0,1.15) rectangle (3.0,-11.0);
+  \draw[edge, dashed, rounded corners=3pt] (8.0,1.15) rectangle (14.0,-11.0);
+  \node[anchor=west, font=\small\bfseries, text=quiet] at (-2.8,0.75) {Estação base};
+  \node[anchor=west, font=\small\bfseries, text=quiet] at (8.2,0.75) {Rover};
+
+  % station column (x = 0)
+  \node[box]  (A) at (0,-0.4) {\textbf{Rede da prova}\\[-1pt]{\footnotesize\color{quiet}Ethernet, MTU 1500, sem DHCP}};
+  \node[box]  (B) at (0,-2.4) {\textbf{Notebook do operador}\\[-1pt]{\footnotesize\color{quiet}joystick, RViz, chat MCP}};
+  \node[box]  (C) at (0,-4.4) {\textbf{Switch da estação}\\[-1pt]{\footnotesize\color{quiet}192.168.50.0/24, IPs fixos}};
+  \node[main] (D) at (0,-6.4) {\textbf{Rádio 5\,GHz}\\[-1pt]{\footnotesize\color{quiet}no mastro de até 4\,m}};
+  \node[box]  (E) at (0,-8.4) {\textbf{Rádio 900\,MHz}\\[-1pt]{\footnotesize\color{quiet}USB ou serial no notebook}};
+  \node[box]  (F) at (0,-10.2) {\textbf{Transmissor de parada}\\[-1pt]{\footnotesize\color{quiet}independente do notebook}};
+
+  % rover column (x = 11)
+  \node[box]  (A2) at (11,-0.4) {\textbf{Câmeras}\\[-1pt]{\footnotesize\color{quiet}vídeo H.265 (GStreamer)}};
+  \node[box]  (B2) at (11,-2.4) {\textbf{Computador de bordo}\\[-1pt]{\footnotesize\color{quiet}ROS 2, twist\_mux, estop}};
+  \node[box]  (C2) at (11,-4.4) {\textbf{Switch do rover}\\[-1pt]{\footnotesize\color{quiet}PoE para o rádio}};
+  \node[main] (D2) at (11,-6.4) {\textbf{Rádio 5\,GHz}\\[-1pt]{\footnotesize\color{quiet}antena omni}};
+  \node[box]  (E2) at (11,-8.4) {\textbf{Rádio 900\,MHz}\\[-1pt]{\footnotesize\color{quiet}serial no computador}};
+  \node[box]  (F2) at (11,-10.2) {\textbf{Receptor de parada}\\[-1pt]{\footnotesize\color{quiet}relé corta os motores}};
+
+  % internal wiring, station
+  \draw[wire] (A.east) -- ++(0.25,0) |- (C.east);
+  \draw[wire] (B.south) -- (C.north);
+  \draw[wire] (C.south) -- (D.north);
+  \draw[wire] (E.west) -- ++(-0.25,0) |- (B.west);
+
+  % internal wiring, rover
+  \draw[wire] (A2.west) -- ++(-0.25,0) |- (C2.west);
+  \draw[wire] (B2.south) -- (C2.north);
+  \draw[wire] (C2.south) -- (D2.north);
+  \draw[wire] (E2.east) -- ++(0.25,0) |- (B2.east);
+
+  % wireless links
+  \draw[{Latex[length=2.6mm]}-{Latex[length=2.6mm]}, draw=accent, line width=1.2pt] (D.east) -- (D2.west)
+    node[midway, above=2pt, lbl] {5\,GHz $\cdot$ canais 52--64 ou 100--136}
+    node[midway, below=2pt, sub] {comando, telemetria e vídeo};
+  \draw[{Latex[length=2.2mm]}-{Latex[length=2.2mm]}, draw=edge, line width=0.6pt] (E.east) -- (E2.west)
+    node[midway, above=2pt, lbl] {900\,MHz}
+    node[midway, below=2pt, sub] {comando mínimo, telemetria e estop};
+  \draw[arr, dashed] (F.east) -- (F2.west)
+    node[midway, above=2pt, lbl] {Parada remota}
+    node[midway, below=2pt, sub] {rádio separado (proposta)};
+\end{tikzpicture}
+\caption{Enlace principal em 5\,GHz, com 900\,MHz e parada remota como reserva.}
+\end{figure}
+
+O enlace de 5\,GHz leva tudo, vídeo inclusive. O de 900\,MHz leva só o mínimo
+para dirigir devagar e parar. O rádio de parada aciona um relé que corta os
+motores sem passar pelo computador de bordo; ele não substitui o kill switch
+físico exigido no rover.
+
+% ---------------------------------------------------------------------------
+\section{Tráfego e banda estimada}
+
+Sem vídeo, o rover precisa de menos de 1\,Mbit/s; o vídeo é o que dimensiona o
+enlace. Valores aproximados, a medir em bancada com \texttt{ros2 topic bw}.
+
+\begingroup
+\small
+\begin{xltabular}{\textwidth}{@{}c>{\raggedright\arraybackslash}p{4.6cm}llY@{}}
+\toprule
+\textbf{Prior.} & \textbf{Fluxo} & \textbf{Sentido} & \textbf{Banda aprox.} & \textbf{Se faltar banda} \\
+\midrule
+\endfirsthead
+\toprule
+\textbf{Prior.} & \textbf{Fluxo} & \textbf{Sentido} & \textbf{Banda aprox.} & \textbf{Se faltar banda} \\
+\midrule
+\endhead
+1 & Estop e heartbeat da estação & estação $\to$ rover & $<1$\,kbit/s & Rover para (watchdogs) \\
+2 & Comando: joystick (\texttt{/joy} ou \texttt{cmd\_vel\_joy}), braço, metas Nav2 & estação $\to$ rover & $<50$\,kbit/s & Rover para \\
+3 & Telemetria: pose, odometria, bateria, estado do estop e do link & rover $\to$ estação & $<100$\,kbit/s & Opera às cegas \\
+3 & Correções RTK (RTCM), se usadas & estação $\to$ rover & $<10$\,kbit/s & GNSS perde precisão \\
+4 & \texttt{/scan} do Hokuyo e mapa para RViz & rover $\to$ estação & 0,3--1\,Mbit/s & Reduzir taxa ou desligar \\
+5 & Vídeo H.265, por câmera (720p) & rover $\to$ estação & 1--4\,Mbit/s & Bitrate adaptativo, depois cortar \\
+\bottomrule
+\end{xltabular}
+\endgroup
+
+Com duas câmeras, o pico fica em torno de 10\,Mbit/s, bem abaixo dos
+50--100\,Mbit/s da rede da prova. O limite real será o alcance do rádio no
+terreno, que é a estimativa do Gabriel.
+
+% ---------------------------------------------------------------------------
+\section{Plano de IPs fixos}
+
+Todos os equipamentos ficam numa única sub-rede, \texttt{192.168.50.0/24}, com
+IPs fixos e sem servidor DHCP. A faixa é uma proposta: se a organização da
+prova atribuir outra faixa no backhaul, só a coluna de endereço muda.
+
+\begingroup
+\begin{xltabular}{\textwidth}{@{}lYl@{}}
+\toprule
+\textbf{Endereço} & \textbf{Equipamento} & \textbf{Lado} \\
+\midrule
+\endfirsthead
+\toprule
+\textbf{Endereço} & \textbf{Equipamento} & \textbf{Lado} \\
+\midrule
+\endhead
+192.168.50.1 & Rádio da estação (modo AP / ponto de acesso PtP) & Estação \\
+192.168.50.10 & Notebook da estação (joystick, RViz, chat MCP) & Estação \\
+192.168.50.11 & Segundo notebook ou tablet do operador & Estação \\
+192.168.50.2 & Rádio do rover (modo estação) & Rover \\
+192.168.50.20 & Computador de bordo (ROS 2) & Rover \\
+192.168.50.30--39 & Câmeras IP, se houver & Rover \\
+192.168.50.100--199 & Reserva para Embarcados e testes & --- \\
+\bottomrule
+\end{xltabular}
+\endgroup
+
+\begin{itemize}[itemsep=2pt]
+  \item MTU 1500 em todas as interfaces, como pede o regulamento.
+  \item O ROS 2 usa o mesmo \texttt{ROS\_DOMAIN\_ID} dos dois lados. Com DDS em
+        rede sem multicast confiável, listar os pares de forma estática (peers
+        fixos) em vez de descoberta automática.
+\end{itemize}
+
+% ---------------------------------------------------------------------------
+\section{Bandas e frequências candidatas}
+
+Recomendação: 5\,GHz para o enlace principal, 900\,MHz para telemetria e parada,
+e 2,4\,GHz como reserva. As faixas e restrições abaixo são de memória das regras
+da ISED (RSS-247) e precisam ser conferidas na norma vigente.
+
+\begingroup
+\footnotesize
+\begin{xltabular}{\textwidth}{@{}>{\raggedright\arraybackslash}p{2.0cm}>{\raggedright\arraybackslash}p{1.9cm}>{\raggedright\arraybackslash}p{2.2cm}>{\raggedright\arraybackslash}p{1.8cm}>{\raggedright\arraybackslash}p{1.5cm}Y>{\raggedright\arraybackslash}p{2.0cm}@{}}
+\toprule
+\textbf{Banda} & \textbf{Faixa (Canadá)} & \textbf{Canais utilizáveis no CIRC} & \textbf{Banda útil} & \textbf{Alcance relativo} & \textbf{Pontos de atenção} & \textbf{Uso proposto} \\
+\midrule
+\endfirsthead
+\toprule
+\textbf{Banda} & \textbf{Faixa (Canadá)} & \textbf{Canais utilizáveis no CIRC} & \textbf{Banda útil} & \textbf{Alcance relativo} & \textbf{Pontos de atenção} & \textbf{Uso proposto} \\
+\midrule
+\endhead
+5\,GHz baixa (U-NII-1) & 5150--5250\,MHz & 36--48 & Alta (20--80\,MHz de canal) & Menor & Pode ser restrita a uso interno no Canadá: confirmar & Só se a ISED permitir uso externo \\
+5\,GHz DFS (U-NII-2A/2C) & 5250--5350 e 5470--5725\,MHz & 52--64 e 100--136, exceto 120--128 & Alta & Menor & DFS: o rádio sai do canal se detectar radar; 5600--5650\,MHz (120--128) excluída no Canadá para radar meteorológico & Enlace principal \\
+5\,GHz alta (U-NII-3) & 5725--5850\,MHz & Nenhum: 149--165 proibidos pela prova (140 e 144 também) & --- & --- & Evitar também vídeo FPV analógico, que costuma operar nessa faixa & Não usar \\
+2,4\,GHz ISM & 2400--2483,5\,MHz & 1, 6 e 11 & Média (20\,MHz) & Médio & Congestionada por outras equipes, Wi-Fi e controles de RC & Reserva do enlace principal \\
+900\,MHz ISM & 902--928\,MHz & Salto de frequência na faixa & Baixa (dezenas a centenas de kbit/s) & Maior; contorna melhor obstáculos & Não carrega vídeo & Telemetria, comando mínimo e parada remota \\
+\bottomrule
+\end{xltabular}
+\endgroup
+
+\begin{itemize}[itemsep=2pt]
+  \todo Confirmar na RSS-247 vigente o uso externo de 5150--5250\,MHz e a
+        exclusão de 5600--5650\,MHz.
+  \todo Perguntar à organização se haverá um plano de canais por equipe.
+\end{itemize}
+
+% ---------------------------------------------------------------------------
+\section{Rádios candidatos}
+
+Primeira escolha: um par Ubiquiti airMAX em 5\,GHz para o enlace principal e um
+par RFD900x para telemetria e parada. É uma lista para pesquisar, montada sem
+consulta a datasheets: modelos, preços e certificação ISED (número IC na
+etiqueta) precisam ser conferidos antes de passar para o Financeiro.
+
+\begingroup
+\footnotesize
+\begin{xltabular}{\textwidth}{@{}>{\raggedright\arraybackslash}p{2.3cm}>{\raggedright\arraybackslash}p{3.2cm}>{\raggedright\arraybackslash}p{1.6cm}Y>{\raggedright\arraybackslash}p{3.0cm}@{}}
+\toprule
+\textbf{Função} & \textbf{Candidato} & \textbf{Banda} & \textbf{Por que entra na lista} & \textbf{A confirmar} \\
+\midrule
+\endfirsthead
+\toprule
+\textbf{Função} & \textbf{Candidato} & \textbf{Banda} & \textbf{Por que entra na lista} & \textbf{A confirmar} \\
+\midrule
+\endhead
+Enlace principal, estação & Ubiquiti Rocket 5AC (airMAX) + antena setorial ou omni no mastro & 5\,GHz & Comum em equipes de rover; escolha manual de canal, inclusive DFS; Ethernet direta & Certificação IC; canais DFS liberados no firmware para o Canadá \\
+Enlace principal, rover & Ubiquiti Bullet AC ou outro rádio airMAX com antena omni & 5\,GHz & Leve, alimentado por PoE, mesmo ecossistema da estação & Peso, consumo e PoE com Elétrica \\
+Alternativa ao par Ubiquiti & MikroTik (linha SXT ou Groove) & 2,4 ou 5\,GHz & Mais controle de configuração (RouterOS), dual-band em alguns modelos & Certificação IC; curva de aprendizado \\
+Telemetria e parada & RFD900x (par) & 900\,MHz & Feito para telemetria de longo alcance, com salto de frequência, serial & Certificação IC e taxa útil em campo \\
+Telemetria e parada, alternativa & Digi XBee-PRO 900HP & 900\,MHz & Módulo certificado, integração simples por serial & Taxa máxima suficiente para o comando mínimo \\
+Parada remota dedicada & Rádio de RC (transmissor + receptor) acionando um relé & 900\,MHz ou 2,4\,GHz & Independente de computador, como recomenda o regulamento & Se o regulamento aceita esse arranjo; interferência com o enlace de 2,4\,GHz \\
+\bottomrule
+\end{xltabular}
+\endgroup
+
+Se o Sawppy usar o mesmo rádio do enlace principal, a compra do Rodrigo pode
+seguir esta tabela.
+
+% ---------------------------------------------------------------------------
+\section{Protocolos candidatos}
+
+Proposta: ROS 2 sobre Zenoh (\texttt{rmw\_zenoh}) pelo enlace principal, vídeo
+fora do ROS em GStreamer/RTP, e um protocolo serial simples no rádio de
+900\,MHz. A escolha entre Zenoh e DDS sai do teste com perdas da issue \#19.
+
+\begingroup
+\footnotesize
+\begin{xltabular}{\textwidth}{@{}>{\raggedright\arraybackslash}p{2.2cm}>{\raggedright\arraybackslash}p{2.6cm}YY>{\raggedright\arraybackslash}p{2.4cm}@{}}
+\toprule
+\textbf{Camada} & \textbf{Candidato} & \textbf{A favor} & \textbf{Contra} & \textbf{Uso proposto} \\
+\midrule
+\endfirsthead
+\toprule
+\textbf{Camada} & \textbf{Candidato} & \textbf{A favor} & \textbf{Contra} & \textbf{Uso proposto} \\
+\midrule
+\endhead
+Transporte ROS 2 & DDS (Fast DDS, padrão do Jazzy) & Já funciona sem configuração; é o que o projeto usa hoje & Descoberta por multicast sofre em Wi-Fi com perdas; tráfego de descoberta alto & Fallback \\
+Transporte ROS 2 & Zenoh (\texttt{rmw\_zenoh}) & Feito para links instáveis; um roteador por lado, descoberta leve; menos tráfego de controle & Mais uma peça para configurar; precisa ser testado com Nav2 & Enlace principal (a validar) \\
+Comando e telemetria fora do ROS & rosbridge (WebSocket, porta 9090) & Já existe e é restrito por listas de tópicos e ações & TCP: atraso cresce com perdas & Só para a camada de IA (MCP) \\
+Vídeo & GStreamer, H.265 sobre RTP/UDP & Baixa latência; bitrate ajustável; fora do ROS, não disputa a fila dos comandos & Precisa de encoder de hardware no computador de bordo & Vídeo das câmeras \\
+Vídeo, alternativa & GStreamer com SRT & Recupera pacotes perdidos com atraso limitado & Latência um pouco maior & Se RTP perder demais em campo \\
+Rádio de 900\,MHz & MAVLink ou quadro serial próprio com CRC & Leve; RFD900x já fala MAVLink & MAVLink traz mensagens que o rover não usa & Heartbeat, estop, pose e bateria \\
+Prioridade de tráfego & DSCP/QoS no rádio e \texttt{tc} no Linux & Comando e telemetria passam à frente do vídeo & Precisa de rádio que respeite DSCP & Nos dois lados do enlace \\
+\bottomrule
+\end{xltabular}
+\endgroup
+
+% ---------------------------------------------------------------------------
+\section{Comportamento na perda de link}
+
+Quando o enlace cai, o rover para sozinho; nada depende de a estação mandar um
+último comando. Os dois primeiros itens já estão no código, os outros são
+propostas.
+
+\begin{enumerate}[itemsep=2pt]
+  \item Joystick ou teclado silêncio por 0,5\,s: o \texttt{twist\_mux} descarta a
+        entrada e, sem nenhuma outra, as rodas param (\texttt{controller\_node},
+        0,5\,s). Já existe.
+  \item Heartbeat da IA some por 3\,s: o \texttt{ai\_watchdog} pausa a exploração e
+        cancela as metas do Nav2. Já existe.
+  \item Proposta: heartbeat da estação pelo enlace principal e pelo rádio de
+        900\,MHz. Se os dois sumirem por um tempo a definir, o rover aciona o estop.
+  \item Proposta: um monitor de link (latência, perda, banda) publicado como
+        telemetria, como pede a issue \#19.
+  \item Proposta: se só o enlace principal cair, o operador continua com comando
+        mínimo e telemetria pelo 900\,MHz.
+\end{enumerate}
+
+Para testar em bancada: desligar o rádio ou simular perda e atraso com
+\texttt{tc netem} e cronometrar quanto tempo o rover leva para parar.
+
+% ---------------------------------------------------------------------------
+\section{Pendências e entregas para a equipe}
+
+O que falta fechar até 17/12, e quem recebe o quê deste rascunho:
+
+\begin{itemize}[itemsep=2pt]
+  \todo João: revisar este rascunho e escolher banda e rádio do enlace principal.
+  \todo João: confirmar na RSS-247 as restrições de 5\,GHz e a certificação IC dos
+        rádios escolhidos.
+  \todo Gabriel: usar a banda e os rádios escolhidos para estimar alcance e
+        latência e definir antena e posição no mastro (até 4\,m).
+  \todo Heitor: confirmar a porta Ethernet e a alimentação (PoE) do rádio no
+        computador de bordo, e uma porta serial para o rádio de 900\,MHz.
+  \todo Samuel: usar a tabela de tráfego como base do diagrama de comandos e
+        telemetria.
+  \todo Rodrigo: conferir se o Sawppy precisa só do roteador ou também dos
+        rádios desta lista antes de mandar o link ao Financeiro.
+  \todo Rodrigo: incluir este rascunho no documento final de Telecom e
+        Embarcados do CIRC.
+  \todo Todos: preencher a parte de Telecom da issue \#25 (banda, latência,
+        canais e IPs).
+\end{itemize}
+
+\end{document}
