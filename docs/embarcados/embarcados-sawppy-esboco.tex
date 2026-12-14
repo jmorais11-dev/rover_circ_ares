@@ -1,0 +1,303 @@
+\documentclass[11pt,a4paper]{article}
+
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[brazil]{babel}
+\usepackage{lmodern}
+\usepackage[a4paper,margin=2cm]{geometry}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{xltabular}
+\usepackage{array}
+\usepackage{xcolor}
+\usepackage{amssymb}
+\usepackage{enumitem}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning}
+\usepackage[hidelinks]{hyperref}
+
+\definecolor{accent}{HTML}{2C6FBB}
+\definecolor{edge}{HTML}{8A8A8A}
+\definecolor{quiet}{HTML}{555555}
+
+\newcolumntype{Y}{>{\raggedright\arraybackslash}X}
+\newcommand{\todo}{\item[$\square$]}
+\renewcommand{\arraystretch}{1.25}
+\setlength{\parskip}{0.5em}
+\setlength{\parindent}{0pt}
+\setlength{\emergencystretch}{3em}
+
+\title{Embarcados CIRC e Sawppy --- Arquitetura de controle e itens de compra\\[0.3em]
+  \large Esboço}
+\author{João Morais}
+\date{14 de dezembro de 2026}
+
+\begin{document}
+\maketitle
+
+O controle do rover gira em torno de um computador de bordo com ROS 2 que fala
+por serial com um barramento de 10 servos LX-16A, e de um segundo computador com
+Arduino para o braço. Este esboço descreve o que o código do repositório
+\texttt{rover\_circ\_ares} já suporta; o hardware físico ainda não foi
+confirmado (perguntas 1 e 2 da auditoria de prontidão, issue \#32).
+
+A última seção responde à pergunta do Sawppy: a compra não se resume ao
+roteador, a menos que a equipe já tenha os outros itens de controle.
+
+% ---------------------------------------------------------------------------
+\section{Arquitetura de computação e controle}
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}[
+  x=1cm, y=1cm,
+  box/.style={draw=edge, rounded corners=3pt, minimum width=3.9cm,
+              minimum height=1.15cm, align=center, font=\small, line width=0.6pt},
+  sbox/.style={box, minimum width=2.75cm},
+  dbox/.style={box, dashed},
+  dsbox/.style={sbox, dashed},
+  arr/.style={-{Latex[length=2mm]}, draw=edge, line width=0.6pt},
+  barr/.style={{Latex[length=2mm]}-{Latex[length=2mm]}, draw=edge, line width=0.6pt},
+]
+  % center
+  \node[draw=accent, fill=accent!12, line width=1.2pt, rounded corners=3pt,
+        minimum width=5.0cm, minimum height=4.2cm, align=center, font=\small] (C) at (0,0)
+    {\textbf{Computador de bordo}\\[4pt]
+     {\footnotesize ROS 2: twist\_mux, estop\_latch}\\
+     {\footnotesize vel\_parser, controller\_node}\\[2pt]
+     {\footnotesize\color{quiet} Raspberry Pi hoje; a definir}};
+
+  % left inputs
+  \node[box]  (R5) at (-5.2, 1.6) {\textbf{Rádio 5\,GHz}\\[-1pt]{\footnotesize\color{quiet}Ethernet com PoE}};
+  \node[dbox] (R9) at (-5.2, 0)   {\textbf{Rádio 900\,MHz}\\[-1pt]{\footnotesize\color{quiet}USB serial (proposta)}};
+  \node[box]  (J)  at (-5.2,-1.6) {\textbf{Joystick PS3}\\[-1pt]{\footnotesize\color{quiet}USB, /dev/input/js0}};
+  \draw[barr] (R5.east) -- (R5.east -| C.west);
+  \draw[barr] (R9.east) -- (C.west);
+  \draw[arr]  (J.east) -- (J.east -| C.west);
+
+  % right actuators
+  \node[box] (AD) at (5.2, 1.0)  {\textbf{Adaptador USB-serial}\\[-1pt]{\footnotesize\color{quiet}ttyUSB0, 115200 baud}};
+  \node[box] (SV) at (5.2,-1.0)  {\textbf{10 servos LX-16A}\\[-1pt]{\footnotesize\color{quiet}6 rodas, 4 direção}};
+  \draw[arr] (AD.west -| C.east) -- (AD.west);
+  \draw[arr] (AD.south) -- (SV.north);
+
+  % sensors
+  \node[sbox]  (S1) at (-6.0,-4.3) {\textbf{Lidar Hokuyo}\\[-1pt]{\footnotesize\color{quiet}USB, ttyACM0}};
+  \node[sbox]  (S2) at (-3.0,-4.3) {\textbf{GNSS u-blox}\\[-1pt]{\footnotesize\color{quiet}USB, ttyACM0}};
+  \node[dsbox] (S3) at ( 0.0,-4.3) {\textbf{IMU}\\[-1pt]{\footnotesize\color{quiet}modelo a definir}};
+  \node[dsbox] (S4) at ( 3.0,-4.3) {\textbf{Câmera RGBD}\\[-1pt]{\footnotesize\color{quiet}modelo a definir}};
+  \node[dsbox] (S5) at ( 6.0,-4.3) {\textbf{Bateria}\\[-1pt]{\footnotesize\color{quiet}sensor a definir}};
+  \draw[draw=edge, line width=0.6pt] (C.south) -- (0,-3.0);
+  \draw[draw=edge, line width=0.6pt] (-6.0,-3.0) -- (6.0,-3.0);
+  \foreach \s in {S1,S2,S3,S4,S5} { \draw[arr] (\s.north) -- (\s.north |- 0,-3.0); }
+
+  % arm
+  \node[anchor=west, font=\small\bfseries, text=quiet] at (-7.4,-5.75) {Braço: fora do ROS e do estop};
+  \node[box] (N) at (-5.2,-6.8) {\textbf{PC N100}\\[-1pt]{\footnotesize\color{quiet}visão e cinemática}};
+  \node[box] (A) at ( 0.0,-6.8) {\textbf{Arduino UNO}\\[-1pt]{\footnotesize\color{quiet}USB serial, JSON}};
+  \node[box] (P) at ( 5.2,-6.8) {\textbf{6 servos PWM}\\[-1pt]{\footnotesize\color{quiet}3 MG996 e 3 MG90S}};
+  \draw[arr] (N.east) -- (A.west);
+  \draw[arr] (A.east) -- (P.west);
+\end{tikzpicture}
+\caption{Um computador de bordo comanda tudo, exceto o braço. Tracejado: só na
+simulação, proposta ou ainda não existe no rover real.}
+\end{figure}
+
+O computador de bordo concentra enlace, teleoperação, sensores e o barramento dos
+servos de tração; o braço tem computador e Arduino próprios e ainda não obedece
+ao estop.
+
+% ---------------------------------------------------------------------------
+\section{Controladores principais}
+
+\begingroup
+\small
+\begin{xltabular}{\textwidth}{@{}>{\raggedright\arraybackslash}p{2.8cm}YY>{\raggedright\arraybackslash}p{3.6cm}@{}}
+\toprule
+\textbf{Controlador} & \textbf{O que roda} & \textbf{Evidência no repositório} & \textbf{A confirmar} \\
+\midrule
+\endfirsthead
+\toprule
+\textbf{Controlador} & \textbf{O que roda} & \textbf{Evidência no repositório} & \textbf{A confirmar} \\
+\midrule
+\endhead
+Computador de bordo (Raspberry Pi, citado como Pi 3) & ROS 2 Jazzy: \texttt{twist\_mux}, \texttt{estop\_latch}, \texttt{vel\_parser\_node}, \texttt{controller\_node}, drivers de sensores, rosbridge & Comentários em \texttt{rover\_bringup/\allowbreak launch/\allowbreak rosbridge.launch.py} e \texttt{rover\_mcp\_\allowbreak sim.launch.py} & Modelo e memória. Um Pi 3 não dá conta de Nav2 e SLAM; a autonomia exige algo mais forte (Pi 5, N100 ou Jetson) \\
+Servos LX-16A (10), barramento serial & 6 rodas em modo motor e 4 de direção em modo posição & \texttt{rover\_motor\_\allowbreak controller\_cpp} (\texttt{lx16a/}), mensagem \texttt{MotorsCommand} com 6 + 4 valores & Se o rover remontado usa mesmo LX-16A \\
+Computador do braço (PC N100) & Visão com OpenCV e cinemática inversa & \texttt{rover\_arm/N100/} & Se fica no rover ou é de bancada; se pode ser o mesmo computador de bordo \\
+Arduino UNO do braço & Recebe comandos JSON por serial e move 6 servos PWM (3 MG996 e 3 MG90S) & \texttt{rover\_arm/Arduino/}, \texttt{rover\_arm/README.md} & Alimentação dos servos e ligação com o estop \\
+\bottomrule
+\end{xltabular}
+\endgroup
+
+O braço hoje fica fora do ROS e fora do estop: o comando dele não passa pelo
+\texttt{twist\_mux} nem para quando o estop trava.
+
+% ---------------------------------------------------------------------------
+\section{Barramentos e interfaces}
+
+\begingroup
+\small
+\begin{xltabular}{\textwidth}{@{}>{\raggedright\arraybackslash}p{3.3cm}>{\raggedright\arraybackslash}p{3.2cm}>{\raggedright\arraybackslash}p{3.0cm}Y@{}}
+\toprule
+\textbf{Ligação} & \textbf{Interface} & \textbf{Porta e taxa no código} & \textbf{Observação} \\
+\midrule
+\endfirsthead
+\toprule
+\textbf{Ligação} & \textbf{Interface} & \textbf{Porta e taxa no código} & \textbf{Observação} \\
+\midrule
+\endhead
+Computador $\to$ servos LX-16A & Barramento serial half-duplex via adaptador USB & \texttt{/dev/ttyUSB0}, 115200 baud & Sem confirmação de recebimento: o \texttt{controller\_node} reenvia o zero a cada 100\,ms quando o comando para \\
+Computador $\to$ Hokuyo (lidar 2D) & USB serial & \texttt{/dev/ttyACM0} & Conflita com o u-blox na mesma porta \\
+Computador $\to$ u-blox (GNSS) & USB serial & \texttt{/dev/ttyACM0} & Configurado como estação base RTK (\texttt{tmode3: 1}); não é incluído no \texttt{rover.launch.py} \\
+Computador $\to$ joystick PS3 & USB ou Bluetooth (\texttt{joy\_linux}) & \texttt{/dev/input/js0} & Na prova o joystick vai para a estação e o comando passa pelo enlace \\
+Computador $\to$ rádio do enlace & Ethernet com PoE & IP fixo (ver documento de Telecom) & --- \\
+Computador $\to$ rádio de 900\,MHz & USB serial & A definir & Proposta de Telecom \\
+N100 $\to$ Arduino do braço & USB serial, JSON & \texttt{/dev/robotarm}, 115200 baud & Nome fixo sugere regra udev, que não está no repositório \\
+Arduino $\to$ servos do braço & PWM & --- & 6 servos \\
+\bottomrule
+\end{xltabular}
+\endgroup
+
+Para evitar a troca de portas a cada boot, cada dispositivo USB precisa de uma
+regra udev com nome fixo (por exemplo \texttt{/dev/lx16a}, \texttt{/dev/hokuyo},
+\texttt{/dev/gnss}).
+
+% ---------------------------------------------------------------------------
+\section{Sensores críticos}
+
+Os sensores abaixo são os que o software usa ou que a prova exige; os quatro
+primeiros estão no modelo do rover (\texttt{rover\_description}), mas a
+existência física de cada um ainda precisa ser confirmada.
+
+\begingroup
+\small
+\begin{xltabular}{\textwidth}{@{}>{\raggedright\arraybackslash}p{3.2cm}YY>{\raggedright\arraybackslash}p{3.3cm}@{}}
+\toprule
+\textbf{Sensor} & \textbf{Para que serve} & \textbf{Situação no código} & \textbf{Crítico para} \\
+\midrule
+\endfirsthead
+\toprule
+\textbf{Sensor} & \textbf{Para que serve} & \textbf{Situação no código} & \textbf{Crítico para} \\
+\midrule
+\endhead
+Lidar 2D Hokuyo & Mapa (slam\_toolbox), obstáculos (costmap, collision\_monitor) & Driver \texttt{urg\_node} no rover real & Navegação autônoma e segurança \\
+Câmera RGBD (Asus Xtion no modelo) & Odometria visual (rtabmap) e obstáculos & Só na simulação & Localização \\
+IMU & Orientação, fundida no EKF & Só na simulação; modelo real desconhecido & Localização e rumo (Face Bearing) \\
+GNSS u-blox & Posição absoluta (Report GNSS, Drive to Waypoint) & Launch existe, não integrado & Provas de navegação por waypoint \\
+Posição dos servos LX-16A & Odometria das rodas e ângulo da direção & O LX-16A informa posição; o rover real não publica odometria de rodas hoje & Odometria e distâncias medidas pelo odômetro \\
+Tensão, corrente e temperatura da bateria & Telemetria exigida pelo levantamento & Não existe & Segurança e regras \\
+Câmeras de operação & Vídeo para o operador & Não existe; webcam USB só no braço & Teleoperação \\
+\bottomrule
+\end{xltabular}
+\endgroup
+
+% ---------------------------------------------------------------------------
+\section{Fluxo de comandos e telemetria}
+
+Todo comando de movimento passa por um único árbitro (\texttt{twist\_mux}) com o
+estop na frente; o caminho até as rodas é o mesmo na simulação e no rover real.
+
+Comando, da estação até as rodas:
+
+\begin{enumerate}[itemsep=2pt]
+  \item Operador (joystick ou teclado) ou Nav2 gera velocidade:
+        \texttt{cmd\_vel\_joy} (prioridade 100), \texttt{cmd\_vel\_key} (90) ou
+        \texttt{cmd\_vel\_nav\_safe} (10, depois do \texttt{velocity\_smoother} e
+        do \texttt{collision\_monitor}).
+  \item \texttt{twist\_mux} escolhe a entrada de maior prioridade ativa e publica
+        \texttt{/cmd\_vel}. Se \texttt{estop\_latched} for verdadeiro, ou se o
+        \texttt{estop\_latch} ficar 1\,s em silêncio, nada passa.
+  \item \texttt{vel\_parser\_node} converte \texttt{/cmd\_vel} em
+        \texttt{MotorsCommand}: 6 velocidades de roda e 4 ângulos de direção
+        (cinemática rocker-bogie), com limites de velocidade.
+  \item \texttt{controller\_node} envia os valores pelo barramento serial aos
+        LX-16A. Sem comando por 0,5\,s, zera as rodas e repete o zero a cada
+        100\,ms.
+\end{enumerate}
+
+Estop: qualquer nó publica \texttt{/estop} (botão R3 do joystick, ctrl+k no
+teclado); o \texttt{estop\_latch} guarda o estado e o republica em
+\texttt{/estop\_latched} a cada 0,2\,s.
+
+Telemetria, do rover até a estação:
+
+\begin{center}
+\small
+\begin{tabularx}{\textwidth}{@{}lYl@{}}
+\toprule
+\textbf{Dado} & \textbf{Origem} & \textbf{Situação} \\
+\midrule
+Estado do estop & \texttt{estop\_latch} (\texttt{/estop\_latched}) & Existe \\
+Pose e mapa & EKF, slam\_toolbox ou AMCL & Só na simulação \\
+Varredura do lidar & \texttt{urg\_node} (\texttt{/scan}) & Existe no rover real \\
+Odometria das rodas & Leitura de posição dos LX-16A & Não existe \\
+Bateria, corrente e temperatura & Sensor a definir (Embarcados e Elétrica) & Não existe \\
+Estado do enlace & Monitor de link (Telecom, issue \#19) & Não existe \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+% ---------------------------------------------------------------------------
+\section{Pontos em aberto para Embarcados}
+
+\begin{itemize}[itemsep=2pt]
+  \todo Heitor: definir o computador de bordo. Um Raspberry Pi 3 roda o controle
+        manual, mas não Nav2 com SLAM; para autonomia, avaliar Pi 5, N100 ou Jetson.
+  \todo Heitor: decidir se o braço roda no mesmo computador e como ele entra no estop.
+  \todo Heitor: regras udev para os dispositivos USB e solução do conflito em
+        \texttt{/dev/ttyACM0}.
+  \todo Samuel: confirmar quais sensores existem fisicamente (lidar, câmera RGBD,
+        IMU, GNSS) e como se ligam.
+  \todo Samuel: escolher o sensor de tensão, corrente e temperatura da bateria,
+        com Elétrica.
+  \todo Samuel: transformar o fluxo acima no diagrama final de comandos e telemetria.
+  \todo Todos: responder às perguntas 1, 2, 5 e 6 da issue \#32.
+\end{itemize}
+
+% ---------------------------------------------------------------------------
+\section{Rover Sawppy: itens de controle para compra}
+
+A compra só se resume ao roteador se a equipe já tiver o computador, os 10
+servos, a placa de interface dos servos e a alimentação; o código de controle (o
+mesmo deste repositório) depende de todos eles. Antes de mandar o link ao
+Financeiro, é preciso marcar na tabela o que já existe.
+
+\begingroup
+\small
+\begin{xltabular}{\textwidth}{@{}>{\raggedright\arraybackslash}p{5.2cm}>{\raggedright\arraybackslash}p{2.6cm}Y>{\raggedright\arraybackslash}p{1.8cm}@{}}
+\toprule
+\textbf{Item} & \textbf{Quantidade} & \textbf{Para que serve} & \textbf{Já temos?} \\
+\midrule
+\endfirsthead
+\toprule
+\textbf{Item} & \textbf{Quantidade} & \textbf{Para que serve} & \textbf{Já temos?} \\
+\midrule
+\endhead
+Computador de bordo (Raspberry Pi) + cartão microSD & 1 & Roda o ROS 2 e o controle & ? \\
+Servo LX-16A & 10 (6 rodas + 4 direção) & Tração e direção & ? \\
+Placa de interface USB para o barramento dos LX-16A (BusLinker ou equivalente) & 1 & Liga o computador aos servos (\texttt{/dev/ttyUSB0}, 115200 baud) & ? \\
+Bateria + regulador de 5\,V para o computador & 1 conjunto & LX-16A pede cerca de 6--8,4\,V; o Raspberry Pi, 5\,V estáveis & ? \\
+Interruptor geral e fusível & 1 conjunto & Cortar a energia dos servos sem depender de software & ? \\
+Joystick (PS3 ou compatível) & 1 & Teleoperação (\texttt{rover\_teleop/\allowbreak config/\allowbreak ps3.yaml}) & ? \\
+Roteador Wi-Fi & 1 & Rede entre o notebook do operador e o rover & Não (item a comprar) \\
+\bottomrule
+\end{xltabular}
+\endgroup
+
+Sobre o roteador, duas opções:
+
+\begin{itemize}[itemsep=2pt]
+  \item Roteador doméstico dual-band (2,4 e 5\,GHz) com porta Ethernet: barato,
+        suficiente para testes e demonstrações a poucas dezenas de metros.
+  \item O mesmo rádio proposto para o CIRC (par Ubiquiti airMAX em 5\,GHz,
+        documento de Telecom): mais caro, mas o Sawppy vira bancada de teste do
+        enlace do CIRC.
+\end{itemize}
+
+\begin{itemize}[itemsep=2pt]
+  \todo Rodrigo: preencher a coluna ``Já temos?'' com quem está com o Sawppy.
+  \todo Rodrigo: se só faltar o roteador, escolher entre as duas opções e mandar o
+        link ao Financeiro; se faltar mais, mandar a lista completa.
+\end{itemize}
+
+\end{document}

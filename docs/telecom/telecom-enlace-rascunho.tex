@@ -30,17 +30,17 @@
 \title{Telecom CIRC --- Arquitetura de enlace e levantamento de bandas\\[0.3em]
   \large Rascunho}
 \author{João Morais}
-\date{8 de dezembro de 2026}
+\date{14 de dezembro de 2026}
 
 \begin{document}
 \maketitle
 
-Proposta: um enlace principal Wi-Fi ponto a ponto em 5\,GHz (canais 36--64 ou
+Proposta: um enlace principal Wi-Fi ponto a ponto em 5\,GHz (canais 52--64 ou
 100--136, fora dos proibidos 140--165), um rádio de telemetria e parada em
-900\,MHz separado dele, e IPs fixos numa única sub-rede. Este rascunho cobre as
-duas tarefas do João para 17/12: a arquitetura de enlace estação base
-$\leftrightarrow$ rover e o levantamento de bandas, frequências e protocolos
-candidatos.
+900\,MHz separado dele, e IPs fixos numa única sub-rede. Este rascunho é a
+entrega de Telecom para 17/12: arquitetura de enlace estação base
+$\leftrightarrow$ rover, bandas e protocolos candidatos, estimativa de alcance e
+latência e requisitos de antena e posicionamento.
 
 Modelos de rádio e números de banda são estimativas iniciais, a confirmar em
 datasheet e na certificação ISED antes de qualquer compra.
@@ -321,6 +321,122 @@ Prioridade de tráfego & DSCP/QoS no rádio e \texttt{tc} no Linux & Comando e t
 \endgroup
 
 % ---------------------------------------------------------------------------
+\section{Estimativa de alcance e latência}
+
+Em visada livre, o enlace de 5\,GHz deve levar vídeo até cerca de 1,4\,km e só
+comando até cerca de 1,7\,km; o de 900\,MHz passa de 5\,km. É um orçamento de
+enlace no papel: a distância real da prova e o relevo do terreno ainda não estão
+no levantamento, e o número final sai de medição em campo.
+
+Premissas do cálculo:
+
+\begin{itemize}[itemsep=2pt]
+  \item Perda no espaço livre:
+\[
+\mathrm{FSPL\,(dB)} = 20\log_{10}(d_{\mathrm{km}}) + 20\log_{10}(f_{\mathrm{MHz}}) + 32{,}44
+\]
+  \item Potência irradiada (EIRP) de 30\,dBm nos dois lados em 5\,GHz e
+        900\,MHz, limite usual das regras (a confirmar na RSS-247).
+  \item Antenas: setorial de 16\,dBi na estação, omni de 6\,dBi no rover em
+        5\,GHz; omni de 2\,dBi nos dois lados em 900\,MHz. 1\,dB de perda em cabos.
+  \item Margem de desvanecimento de 15\,dB. Sensibilidades típicas de rádios
+        802.11ac em canal de 20\,MHz: cerca de $-92$\,dBm na taxa mais baixa
+        (comando) e $-80$\,dBm numa taxa média, por volta de 40\,Mbit/s (vídeo).
+        Valores aproximados, a trocar pelos do datasheet.
+\end{itemize}
+
+\begingroup
+\small
+\begin{xltabular}{\textwidth}{@{}lYYY@{}}
+\toprule
+\textbf{Distância} & \textbf{5\,GHz, rover $\to$ estação (vídeo)} & \textbf{5\,GHz, estação $\to$ rover (comando)} & \textbf{900\,MHz, cada sentido} \\
+\midrule
+\endfirsthead
+\toprule
+\textbf{Distância} & \textbf{5\,GHz, rover $\to$ estação (vídeo)} & \textbf{5\,GHz, estação $\to$ rover (comando)} & \textbf{900\,MHz, cada sentido} \\
+\midrule
+\endhead
+0,5\,km & $-56$\,dBm & $-66$\,dBm & $-55$\,dBm \\
+1\,km & $-62$\,dBm & $-72$\,dBm & $-61$\,dBm \\
+2\,km & $-68$\,dBm & $-78$\,dBm & $-67$\,dBm \\
+3\,km & $-72$\,dBm & $-82$\,dBm & $-70$\,dBm \\
+5\,km & $-76$\,dBm & $-86$\,dBm & $-75$\,dBm \\
+\midrule
+Mínimo com 15\,dB de margem & $-65$\,dBm & $-77$\,dBm & Folga grande em todas as distâncias \\
+\bottomrule
+\end{xltabular}
+\endgroup
+
+O terreno pesa mais que a distância. A primeira zona de Fresnel precisa de 60\%
+livres: em 5\,GHz e 1\,km, isso é cerca de 2,2\,m de folga no meio do caminho;
+com mastro de 4\,m e antena do rover a 1\,m, a linha passa a 2,5\,m do chão no
+meio, ou seja, qualquer elevação bloqueia. Em 900\,MHz a zona é maior (cerca de
+5,4\,m em 1\,km), mas a onda contorna melhor obstáculos e a folga do orçamento
+cobre perdas de difração. O horizonte de rádio (cerca de 12\,km com 4\,m e 1\,m
+de altura) não limita.
+
+\begingroup
+\small
+\begin{xltabular}{\textwidth}{@{}>{\raggedright\arraybackslash}p{3.6cm}>{\raggedright\arraybackslash}p{2.3cm}>{\raggedright\arraybackslash}p{1.6cm}Y@{}}
+\toprule
+\textbf{Fluxo} & \textbf{Latência estimada, só ida} & \textbf{Meta} & \textbf{Observação} \\
+\midrule
+\endfirsthead
+\toprule
+\textbf{Fluxo} & \textbf{Latência estimada, só ida} & \textbf{Meta} & \textbf{Observação} \\
+\midrule
+\endhead
+Comando pelo enlace de 5\,GHz & 5--30\,ms & $<100$\,ms & Rádio ponto a ponto 2--10\,ms, ROS 2 1--5\,ms, amostragem do joystick até 20--50\,ms \\
+Telemetria pelo enlace de 5\,GHz & 5--30\,ms & $<200$\,ms & Mesmo caminho do comando \\
+Vídeo H.265 & 100--250\,ms & $<300$\,ms & Captura, codificação, buffer de jitter e decodificação; o rádio é a menor parte \\
+Comando e estop pelo 900\,MHz & 20--100\,ms & $<200$\,ms & Depende da taxa no ar e do salto de frequência \\
+Propagação em 1\,km & 3,3\,$\mu$s & --- & Desprezível \\
+\bottomrule
+\end{xltabular}
+\endgroup
+
+Qualquer queda maior que 0,5\,s para o rover pelos watchdogs já existentes; esse
+é o limite prático de interrupção para o enlace de comando.
+
+% ---------------------------------------------------------------------------
+\section{Requisitos de antena e posicionamento}
+
+Na estação, uma antena setorial fixa no topo do mastro de 4\,m, apontada para a
+área de operação, evita ter de girar a antena durante a prova. No rover, antenas
+omni no ponto mais alto, longe do corpo metálico e do braço.
+
+\begingroup
+\small
+\begin{xltabular}{\textwidth}{@{}>{\raggedright\arraybackslash}p{2.6cm}YY@{}}
+\toprule
+\textbf{Item} & \textbf{Estação base} & \textbf{Rover} \\
+\midrule
+\endfirsthead
+\toprule
+\textbf{Item} & \textbf{Estação base} & \textbf{Rover} \\
+\midrule
+\endhead
+Antena 5\,GHz & Setorial de 90--120°, cerca de 16\,dBi, 2$\times$2 MIMO com polarização dupla & Omni de 5--8\,dBi, 2$\times$2 MIMO, mesma polarização da estação \\
+Antena 900\,MHz & Omni de cerca de 2--3\,dBi no mastro & Omni de cerca de 2\,dBi, com plano de terra se for chicote ($\lambda/4 \approx 8$\,cm) \\
+Altura & Topo do mastro, até 4\,m (limite da regra) & Ponto mais alto do rover, acima do braço e das câmeras \\
+Apontamento & Fixo; se precisar girar, só com motor ou controle remoto (regra) & Não se aplica (omni) \\
+Montagem do rádio & Rádio junto da antena, ligado por cabo Ethernet com PoE; evita perda em cabo de RF & Idem; cabo de RF, se houver, o mais curto possível \\
+Separação & Antenas de 5\,GHz e 900\,MHz afastadas pelo menos 30\,cm no mastro & Antenas de 5\,GHz e 900\,MHz afastadas o máximo possível; longe dos motores e dos cabos de potência \\
+Local & Terreno alto, com visada para a área da prova; longe de estruturas metálicas e de outras estações & --- \\
+\bottomrule
+\end{xltabular}
+\endgroup
+
+\begin{itemize}[itemsep=2pt]
+  \item Omni de ganho alto tem feixe vertical estreito: com o rover inclinado em
+        rampa, o sinal cai. Por isso a proposta é 5--8\,dBi, não mais.
+  \item Polarização vertical nas antenas de 900\,MHz dos dois lados.
+  \item Validar em campo antes da prova: levar o rover até a distância máxima
+        prevista, medir sinal (RSSI), taxa e latência, e repetir atrás de uma
+        elevação do terreno.
+\end{itemize}
+
+% ---------------------------------------------------------------------------
 \section{Comportamento na perda de link}
 
 Quando o enlace cai, o rover para sozinho; nada depende de a estação mandar um
@@ -351,10 +467,10 @@ O que falta fechar até 17/12, e quem recebe o quê deste rascunho:
 
 \begin{itemize}[itemsep=2pt]
   \todo João: revisar este rascunho e escolher banda e rádio do enlace principal.
-  \todo João: confirmar na RSS-247 as restrições de 5\,GHz e a certificação IC dos
-        rádios escolhidos.
-  \todo Gabriel: usar a banda e os rádios escolhidos para estimar alcance e
-        latência e definir antena e posição no mastro (até 4\,m).
+  \todo João: confirmar na RSS-247 as restrições de 5\,GHz, os limites de EIRP
+        usados no orçamento de enlace e a certificação IC dos rádios escolhidos.
+  \todo Gabriel: revisar a estimativa de alcance e latência e os requisitos de
+        antena com os rádios escolhidos, e planejar o teste de campo.
   \todo Heitor: confirmar a porta Ethernet e a alimentação (PoE) do rádio no
         computador de bordo, e uma porta serial para o rádio de 900\,MHz.
   \todo Samuel: usar a tabela de tráfego como base do diagrama de comandos e
